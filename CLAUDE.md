@@ -14,13 +14,13 @@ App pequeno para Windows que bloqueia o teclado temporariamente (para limpar o t
 ## Stack
 - Rust, crate `windows` (Win32 API). Nada de framework de UI no MVP.
 - Desenvolvido no Fedora com cross-compile: `cargo build --target x86_64-pc-windows-gnu`.
-- Testes numa VM Windows 11 (virt-manager/KVM) no próprio Fedora. Servir o .exe com `python3 -m http.server` na pasta `target/x86_64-pc-windows-gnu/debug` (porta liberada com `sudo firewall-cmd --zone=libvirt --add-port=8000/tcp`); na VM: http://192.168.122.1:8000/keypause.exe.
+- Testes numa VM Windows 11 (virt-manager/KVM) no próprio Fedora. Servir o .exe com `python3 -m http.server -d ~/Projetos/"Meus Apps"/windows_apps/keyboard_lock/target/x86_64-pc-windows-gnu/debug` (usar `-d`, não `cd`: o Cargo pode recriar a pasta e o servidor ficaria preso na antiga) (porta liberada com `sudo firewall-cmd --zone=libvirt --add-port=8000/tcp`); na VM: http://192.168.122.1:8000/keypause.exe?v=N (trocar N a cada build para fugir do cache do Edge).
 - Wine não serve para validar o hook de teclado.
 
 ## MVP (só isso, nada além)
 1. Hook global de teclado: `SetWindowsHookEx(WH_KEYBOARD_LL)`; travado → callback retorna 1. — feito e testado na VM
 2. Atalho global Ctrl+Alt+L para travar e destravar, funcionando mesmo travado. — feito e testado na VM
-3. Ícone na bandeja do sistema com menu: Travar / Destravar / Sair. O ícone indica o estado (travado ou não). Remover a janela de console (`#![windows_subsystem = "windows"]`).
+3. Ícone na bandeja do sistema com menu: Travar / Destravar / Sair. O ícone indica o estado (travado ou não). Remover a janela de console (`#![windows_subsystem = "windows"]`). — feito e testado na VM (ícones próprios em assets/, embutidos via keypause.rc + build.rs)
 4. Destravamento automático por tempo: opções no menu da bandeja "Travar por 5 / 15 / 30 min".
 
 ## Regras

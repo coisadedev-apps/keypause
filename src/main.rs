@@ -13,6 +13,8 @@ const WM_SYNC: u32 = WM_APP + 2; // o atalho mudou o estado
 const ID_LOCK: usize = 1;
 const ID_UNLOCK: usize = 2;
 const ID_EXIT: usize = 3;
+const ID_LOCK_MIN: usize = 100; // "Travar por N min" usa o ID 100 + N
+const TIMER_UNLOCK: usize = 1;
 
 static LOCKED: AtomicBool = AtomicBool::new(false);
 static CTRL: AtomicBool = AtomicBool::new(false);
@@ -83,6 +85,9 @@ unsafe fn menu(hwnd: HWND) {
         let gray = |off: bool| if off { MF_GRAYED } else { MF_STRING };
         let Ok(m) = CreatePopupMenu() else { return };
         let _ = AppendMenuW(m, gray(locked), ID_LOCK, w!("Travar"));
+        let _ = AppendMenuW(m, gray(locked), ID_LOCK_MIN + 5, w!("Travar por 5 min"));
+        let _ = AppendMenuW(m, gray(locked), ID_LOCK_MIN + 15, w!("Travar por 15 min"));
+        let _ = AppendMenuW(m, gray(locked), ID_LOCK_MIN + 30, w!("Travar por 30 min"));
         let _ = AppendMenuW(m, gray(!locked), ID_UNLOCK, w!("Destravar"));
         let _ = AppendMenuW(m, MF_SEPARATOR, 0, PCWSTR::null());
         let _ = AppendMenuW(m, MF_STRING, ID_EXIT, w!("Sair"));
@@ -93,7 +98,14 @@ unsafe fn menu(hwnd: HWND) {
         let _ = DestroyMenu(m);
         match cmd {
             ID_LOCK | ID_UNLOCK => {
+                let _ = KillTimer(Some(hwnd), TIMER_UNLOCK);
                 LOCKED.store(cmd == ID_LOCK, Relaxed);
+                tray(hwnd, NIM_MODIFY);
+            }
+            _ if cmd > ID_LOCK_MIN => {
+                // Reagendar com o mesmo ID substitui um cronômetro anterior.
+                SetTimer(Some(hwnd), TIMER_UNLOCK, (cmd - ID_LOCK_MIN) as u32 * 60_000, None);
+                LOCKED.store(true, Relaxed);
                 tray(hwnd, NIM_MODIFY);
             }
             ID_EXIT => {
@@ -108,7 +120,16 @@ unsafe fn menu(hwnd: HWND) {
 unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     unsafe {
         match msg {
-            WM_SYNC => tray(hwnd, NIM_MODIFY),
+            // Ctrl+Alt+L cancela o cronômetro, senão ele destravaria uma trava posterior.
+            WM_SYNC => {
+                let _ = KillTimer(Some(hwnd), TIMER_UNLOCK);
+                tray(hwnd, NIM_MODIFY);
+            }
+            WM_TIMER if wparam.0 == TIMER_UNLOCK => {
+                let _ = KillTimer(Some(hwnd), TIMER_UNLOCK);
+                LOCKED.store(false, Relaxed);
+                tray(hwnd, NIM_MODIFY);
+            }
             WM_TRAY if matches!(lparam.0 as u32, WM_LBUTTONUP | WM_RBUTTONUP) => menu(hwnd),
             _ => return DefWindowProcW(hwnd, msg, wparam, lparam),
         }
