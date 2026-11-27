@@ -31,5 +31,10 @@ App pequeno para Windows que bloqueia o teclado temporariamente (para limpar o t
 ## Depois do MVP (não fazer agora)
 - Bloquear só algumas teclas, bloquear o mouse, empacotar em MSIX para a Store, tela de configurações.
 
+## Store (decidido)
+- Preço base R$ 9,99, com promoção de lançamento a R$ 4,99 (30–60 dias) e teste grátis de 7 dias.
+- Pacote MSIX (full trust). A Store assina o pacote no envio. O app deve checar a licença (Windows.Services.Store) para tratar o fim do teste.
+- Política de privacidade: PRIVACY.md (link do GitHub).
+
 ## Prazo
 - Primeira versão enviada à Store até 27/02/2027 (senão a reserva do nome expira).

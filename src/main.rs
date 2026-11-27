@@ -1,13 +1,15 @@
 #![windows_subsystem = "windows"]
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU32, Ordering::Relaxed};
+use windows::Services::Store::StoreContext;
 use windows::Win32::Foundation::*;
+use windows::Win32::Storage::Packaging::Appx::GetCurrentPackageFamilyName;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::SystemInformation::GetLocalTime;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
-use windows::core::{Error, HSTRING, PCWSTR, Result, w};
+use windows::core::{Error, HSTRING, PCWSTR, PWSTR, Result, w};
 
 const WM_TRAY: u32 = WM_APP + 1; // clique no ícone da bandeja
 const WM_SYNC: u32 = WM_APP + 2; // o atalho mudou o estado
@@ -160,6 +162,20 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
     LRESULT(0)
 }
 
+// Devolve o nome da família do pacote se o teste da Store expirou.
+// Fora de pacote (build do GitHub) não há licença: código aberto é a versão completa.
+// ponytail: falha na consulta dentro do pacote também libera, para não punir quem comprou.
+unsafe fn trial_expired() -> Option<String> {
+    let mut buf = [0u16; 256];
+    let mut len = buf.len() as u32;
+    if unsafe { GetCurrentPackageFamilyName(&mut len, Some(PWSTR(buf.as_mut_ptr()))) } != ERROR_SUCCESS {
+        return None;
+    }
+    let license = StoreContext::GetDefault().ok()?.GetAppLicenseAsync().ok()?.join().ok()?;
+    let expired = license.IsTrial().ok()? && !license.IsActive().ok()?;
+    expired.then(|| String::from_utf16_lossy(&buf[..len as usize - 1])) // len inclui o \0
+}
+
 fn main() {
     if let Err(e) = unsafe { run() } {
         // Sem console, a MessageBox é o único jeito de avisar o usuário.
@@ -171,6 +187,13 @@ fn main() {
 
 unsafe fn run() -> Result<()> {
     unsafe {
+        if let Some(pfn) = trial_expired() {
+            let text = w!("O período de teste do KeyPause terminou.\n\nA Microsoft Store vai abrir para você comprar a versão completa.");
+            MessageBoxW(None, text, w!("KeyPause"), MB_ICONINFORMATION);
+            let url = HSTRING::from(format!("ms-windows-store://pdp/?PFN={pfn}"));
+            ShellExecuteW(None, w!("open"), &url, PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL);
+            return Ok(()); // sai sem instalar o hook: o teclado nunca é travado
+        }
         TASKBAR_CREATED.store(RegisterWindowMessageW(w!("TaskbarCreated")), Relaxed);
         let instance: HINSTANCE = GetModuleHandleW(None)?.into();
         let class = w!("KeyPause");
