@@ -1,12 +1,23 @@
-// ponytail: console fica visível por enquanto (fechar = sair). Vira windows_subsystem quando a bandeja existir.
-use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
-use windows::Win32::Foundation::{LPARAM, LRESULT, WPARAM};
+#![windows_subsystem = "windows"]
+use std::ffi::c_void;
+use std::sync::atomic::{AtomicBool, AtomicPtr, Ordering::Relaxed};
+use windows::Win32::Foundation::*;
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
+use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
+use windows::core::{PCWSTR, w};
+
+const WM_TRAY: u32 = WM_APP + 1; // clique no ícone da bandeja
+const WM_SYNC: u32 = WM_APP + 2; // o atalho mudou o estado
+const ID_LOCK: usize = 1;
+const ID_UNLOCK: usize = 2;
+const ID_EXIT: usize = 3;
 
 static LOCKED: AtomicBool = AtomicBool::new(false);
 static CTRL: AtomicBool = AtomicBool::new(false);
 static ALT: AtomicBool = AtomicBool::new(false);
+static WINDOW: AtomicPtr<c_void> = AtomicPtr::new(std::ptr::null_mut());
 
 unsafe extern "system" fn hook(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     if code >= 0 {
@@ -21,9 +32,9 @@ unsafe extern "system" fn hook(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRE
 
         // Ctrl+Alt+L alterna; passa mesmo travado porque é checado antes do bloqueio.
         if down && vk == VK_L && CTRL.load(Relaxed) && ALT.load(Relaxed) {
-            let now = !LOCKED.load(Relaxed);
-            LOCKED.store(now, Relaxed);
-            println!("{}", if now { "Travado" } else { "Destravado" });
+            LOCKED.store(!LOCKED.load(Relaxed), Relaxed);
+            // Atualiza o ícone fora do hook: o Windows remove hooks que demoram para responder.
+            let _ = unsafe { PostMessageW(Some(HWND(WINDOW.load(Relaxed))), WM_SYNC, WPARAM(0), LPARAM(0)) };
             return LRESULT(1);
         }
 
@@ -35,10 +46,94 @@ unsafe extern "system" fn hook(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRE
     unsafe { CallNextHookEx(None, code, wparam, lparam) }
 }
 
+// IDs de keypause.rc. Carrega no tamanho pequeno do sistema (fica nítido com DPI alto);
+// LR_SHARED evita criar um ícone novo a cada troca de estado.
+unsafe fn tray_icon(id: u16) -> HICON {
+    unsafe {
+        let size = |m| GetSystemMetrics(m);
+        let instance = GetModuleHandleW(None).map(Into::into).ok();
+        LoadImageW(instance, PCWSTR(id as usize as *const u16), IMAGE_ICON, size(SM_CXSMICON), size(SM_CYSMICON), LR_SHARED)
+            .map(|h| HICON(h.0))
+            .unwrap_or_default()
+    }
+}
+
+unsafe fn tray(hwnd: HWND, action: NOTIFY_ICON_MESSAGE) {
+    let locked = LOCKED.load(Relaxed);
+    let icon = unsafe { tray_icon(if locked { 3 } else { 2 }) };
+    let tip = if locked { "KeyPause: teclado travado (Ctrl+Alt+L destrava)" } else { "KeyPause: teclado livre (Ctrl+Alt+L trava)" };
+    let mut nid = NOTIFYICONDATAW {
+        cbSize: size_of::<NOTIFYICONDATAW>() as u32,
+        hWnd: hwnd,
+        uID: 1,
+        uFlags: NIF_ICON | NIF_TIP | NIF_MESSAGE,
+        uCallbackMessage: WM_TRAY,
+        hIcon: icon,
+        ..Default::default()
+    };
+    for (d, s) in nid.szTip.iter_mut().zip(tip.encode_utf16()) {
+        *d = s;
+    }
+    let _ = unsafe { Shell_NotifyIconW(action, &nid) };
+}
+
+unsafe fn menu(hwnd: HWND) {
+    unsafe {
+        let locked = LOCKED.load(Relaxed);
+        let gray = |off: bool| if off { MF_GRAYED } else { MF_STRING };
+        let Ok(m) = CreatePopupMenu() else { return };
+        let _ = AppendMenuW(m, gray(locked), ID_LOCK, w!("Travar"));
+        let _ = AppendMenuW(m, gray(!locked), ID_UNLOCK, w!("Destravar"));
+        let _ = AppendMenuW(m, MF_SEPARATOR, 0, PCWSTR::null());
+        let _ = AppendMenuW(m, MF_STRING, ID_EXIT, w!("Sair"));
+        let mut pt = POINT::default();
+        let _ = GetCursorPos(&mut pt);
+        let _ = SetForegroundWindow(hwnd); // sem isso o menu não fecha ao clicar fora
+        let cmd = TrackPopupMenu(m, TPM_RETURNCMD | TPM_NONOTIFY, pt.x, pt.y, None, hwnd, None).0 as usize;
+        let _ = DestroyMenu(m);
+        match cmd {
+            ID_LOCK | ID_UNLOCK => {
+                LOCKED.store(cmd == ID_LOCK, Relaxed);
+                tray(hwnd, NIM_MODIFY);
+            }
+            ID_EXIT => {
+                tray(hwnd, NIM_DELETE);
+                PostQuitMessage(0);
+            }
+            _ => {}
+        }
+    }
+}
+
+unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    unsafe {
+        match msg {
+            WM_SYNC => tray(hwnd, NIM_MODIFY),
+            WM_TRAY if matches!(lparam.0 as u32, WM_LBUTTONUP | WM_RBUTTONUP) => menu(hwnd),
+            _ => return DefWindowProcW(hwnd, msg, wparam, lparam),
+        }
+    }
+    LRESULT(0)
+}
+
+// ponytail: se o Explorer reiniciar, o ícone some (falta tratar "TaskbarCreated"). Erros na
+// inicialização fecham o app sem aviso, já que não há console.
 fn main() -> windows::core::Result<()> {
     unsafe {
+        let instance: HINSTANCE = GetModuleHandleW(None)?.into();
+        let class = w!("KeyPause");
+        RegisterClassW(&WNDCLASSW {
+            lpfnWndProc: Some(wndproc),
+            hInstance: instance,
+            lpszClassName: class,
+            ..Default::default()
+        });
+        // Janela invisível só para receber os cliques da bandeja.
+        let hwnd = CreateWindowExW(WINDOW_EX_STYLE(0), class, class, WINDOW_STYLE(0), 0, 0, 0, 0, None, None, Some(instance), None)?;
+        WINDOW.store(hwnd.0, Relaxed);
+        tray(hwnd, NIM_ADD);
+
         let _hook = SetWindowsHookExW(WH_KEYBOARD_LL, Some(hook), None, 0)?;
-        println!("KeyPause rodando. Ctrl+Alt+L trava/destrava. Feche esta janela para sair.");
         let mut msg = MSG::default();
         while GetMessageW(&mut msg, None, 0, 0).as_bool() {
             DispatchMessageW(&msg);

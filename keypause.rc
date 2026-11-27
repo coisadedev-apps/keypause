@@ -1,0 +1,4 @@
+// O Explorer usa o ícone de menor ID como ícone do .exe.
+1 ICON "assets/keypause.ico"
+2 ICON "assets/tray_unlocked.ico"
+3 ICON "assets/tray_locked.ico"

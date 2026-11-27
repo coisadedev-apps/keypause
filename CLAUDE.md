@@ -1,29 +1,35 @@
-# KeyLock — app para bloquear o teclado no Windows
+# KeyPause — app para pausar (bloquear) o teclado no Windows
 
 ## Objetivo
-App pequeno para Windows que bloqueia o teclado temporariamente (para limpar o teclado, deixar uma criança mexer no PC, etc.). Distribuição: código aberto no GitHub + versão paga na Microsoft Store (conta Individual, nome de editor "Coisa de Dev").
+App pequeno para Windows que bloqueia o teclado temporariamente (para limpar o teclado, deixar uma criança mexer no PC, etc.). Distribuição: código aberto no GitHub + versão paga na Microsoft Store (conta Individual, editor "Coisa de Dev Apps", produto MSIX reservado como "KeyPause").
+
+## Nome
+- Nome do app: **KeyPause**. Na listagem em português da Store: "Trava Teclado: KeyPause".
+- Crate/binário e repo: `keypause`.
 
 ## Repositório e licença
-- Repo público na organização GitHub `coisadedev-apps` (github.com/coisadedev-apps), que vai abrigar todos os apps da marca.
-- Licença GPL-3.0. O nome e o ícone do app NÃO estão cobertos pela licença (avisar no README).
-- Nome "KeyLock" é provisório; o definitivo será reservado no Partner Center.
+- Repo público: github.com/coisadedev-apps/keypause (organização `coisadedev-apps` abriga todos os apps da marca).
+- Licença GPL-3.0. O nome e o ícone do app NÃO estão cobertos pela licença (aviso no README).
 
 ## Stack
 - Rust, crate `windows` (Win32 API). Nada de framework de UI no MVP.
-- Desenvolvido no Fedora com cross-compile: `cargo build --target x86_64-pc-windows-gnu` (precisa de `mingw64-gcc`).
-- Testes numa VM Windows 11 (virt-manager/KVM) no próprio Fedora. O .exe vai para a VM via `python3 -m http.server` na pasta `target/x86_64-pc-windows-gnu/debug` (na VM: http://192.168.122.1:8000).
-- Wine não serve para validar o hook de teclado; no máximo para teste rápido da bandeja.
+- Desenvolvido no Fedora com cross-compile: `cargo build --target x86_64-pc-windows-gnu`.
+- Testes numa VM Windows 11 (virt-manager/KVM) no próprio Fedora. Servir o .exe com `python3 -m http.server` na pasta `target/x86_64-pc-windows-gnu/debug` (porta liberada com `sudo firewall-cmd --zone=libvirt --add-port=8000/tcp`); na VM: http://192.168.122.1:8000/keypause.exe.
+- Wine não serve para validar o hook de teclado.
 
 ## MVP (só isso, nada além)
-1. Hook global de teclado: `SetWindowsHookEx(WH_KEYBOARD_LL)`; quando estiver travado, o callback retorna 1 (descarta a tecla). — feito
-2. Atalho global para travar e destravar (Ctrl+Alt+L). O atalho de destravar precisa passar mesmo com o teclado travado. — feito
-3. Destravamento automático por tempo (cronômetro).
-4. Ícone na bandeja do sistema com menu: Travar / Travar por X min / Sair. Quando existir, o console some.
+1. Hook global de teclado: `SetWindowsHookEx(WH_KEYBOARD_LL)`; travado → callback retorna 1. — feito e testado na VM
+2. Atalho global Ctrl+Alt+L para travar e destravar, funcionando mesmo travado. — feito e testado na VM
+3. Ícone na bandeja do sistema com menu: Travar / Destravar / Sair. O ícone indica o estado (travado ou não). Remover a janela de console (`#![windows_subsystem = "windows"]`).
+4. Destravamento automático por tempo: opções no menu da bandeja "Travar por 5 / 15 / 30 min".
 
 ## Regras
-- Ctrl+Alt+Del não pode ser bloqueado (proteção do Windows). Isso é aceitável: é a saída de emergência.
+- Ctrl+Alt+Del não pode ser bloqueado (proteção do Windows). É a saída de emergência.
 - O app nunca grava nem envia teclas. Precisa de uma política de privacidade simples para a Store.
 - Uma tarefa por vez, com o menor diff possível. Sem abstrações antecipadas.
 
 ## Depois do MVP (não fazer agora)
 - Bloquear só algumas teclas, bloquear o mouse, empacotar em MSIX para a Store, tela de configurações.
+
+## Prazo
+- Primeira versão enviada à Store até 27/02/2027 (senão a reserva do nome expira).
