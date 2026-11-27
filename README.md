@@ -3,6 +3,7 @@
 App pequeno para Windows que trava o teclado temporariamente — para limpar o teclado, deixar uma criança mexer no PC sem bagunçar nada, etc.
 
 - Fica na bandeja do sistema, perto do relógio. Clique no ícone para **Travar**, **Destravar** ou **Sair**. O ícone muda quando o teclado está travado.
+- **Travar por 5 / 15 / 30 min** destrava sozinho no fim do tempo. Passe o mouse no ícone para ver até que horas fica travado.
 - **Ctrl+Alt+L** trava e destrava a qualquer momento (funciona mesmo com o teclado travado).
 - **Ctrl+Alt+Del** nunca é bloqueado (proteção do Windows) e serve como saída de emergência.
 - O app não grava nem envia nenhuma tecla.

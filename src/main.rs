@@ -1,8 +1,9 @@
 #![windows_subsystem = "windows"]
 use std::ffi::c_void;
-use std::sync::atomic::{AtomicBool, AtomicPtr, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU32, Ordering::Relaxed};
 use windows::Win32::Foundation::*;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::System::SystemInformation::GetLocalTime;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
@@ -20,6 +21,9 @@ static LOCKED: AtomicBool = AtomicBool::new(false);
 static CTRL: AtomicBool = AtomicBool::new(false);
 static ALT: AtomicBool = AtomicBool::new(false);
 static WINDOW: AtomicPtr<c_void> = AtomicPtr::new(std::ptr::null_mut());
+// Hora de destravar em minutos desde a meia-noite; NO_TIMER = trava sem prazo.
+static UNTIL: AtomicU32 = AtomicU32::new(NO_TIMER);
+const NO_TIMER: u32 = u32::MAX;
 
 unsafe extern "system" fn hook(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     if code >= 0 {
@@ -63,7 +67,12 @@ unsafe fn tray_icon(id: u16) -> HICON {
 unsafe fn tray(hwnd: HWND, action: NOTIFY_ICON_MESSAGE) {
     let locked = LOCKED.load(Relaxed);
     let icon = unsafe { tray_icon(if locked { 3 } else { 2 }) };
-    let tip = if locked { "KeyPause: teclado travado (Ctrl+Alt+L destrava)" } else { "KeyPause: teclado livre (Ctrl+Alt+L trava)" };
+    let until = UNTIL.load(Relaxed);
+    let tip = match (locked, until) {
+        (false, _) => "KeyPause: teclado livre (Ctrl+Alt+L trava)".to_string(),
+        (true, NO_TIMER) => "KeyPause: teclado travado (Ctrl+Alt+L destrava)".to_string(),
+        (true, m) => format!("KeyPause: travado até {:02}:{:02} (Ctrl+Alt+L destrava)", m / 60, m % 60),
+    };
     let mut nid = NOTIFYICONDATAW {
         cbSize: size_of::<NOTIFYICONDATAW>() as u32,
         hWnd: hwnd,
@@ -77,6 +86,11 @@ unsafe fn tray(hwnd: HWND, action: NOTIFY_ICON_MESSAGE) {
         *d = s;
     }
     let _ = unsafe { Shell_NotifyIconW(action, &nid) };
+}
+
+unsafe fn stop_timer(hwnd: HWND) {
+    let _ = unsafe { KillTimer(Some(hwnd), TIMER_UNLOCK) };
+    UNTIL.store(NO_TIMER, Relaxed);
 }
 
 unsafe fn menu(hwnd: HWND) {
@@ -98,13 +112,16 @@ unsafe fn menu(hwnd: HWND) {
         let _ = DestroyMenu(m);
         match cmd {
             ID_LOCK | ID_UNLOCK => {
-                let _ = KillTimer(Some(hwnd), TIMER_UNLOCK);
+                stop_timer(hwnd);
                 LOCKED.store(cmd == ID_LOCK, Relaxed);
                 tray(hwnd, NIM_MODIFY);
             }
             _ if cmd > ID_LOCK_MIN => {
                 // Reagendar com o mesmo ID substitui um cronômetro anterior.
-                SetTimer(Some(hwnd), TIMER_UNLOCK, (cmd - ID_LOCK_MIN) as u32 * 60_000, None);
+                let min = (cmd - ID_LOCK_MIN) as u32;
+                SetTimer(Some(hwnd), TIMER_UNLOCK, min * 60_000, None);
+                let now = GetLocalTime();
+                UNTIL.store((now.wHour as u32 * 60 + now.wMinute as u32 + min) % (24 * 60), Relaxed);
                 LOCKED.store(true, Relaxed);
                 tray(hwnd, NIM_MODIFY);
             }
@@ -122,11 +139,11 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
         match msg {
             // Ctrl+Alt+L cancela o cronômetro, senão ele destravaria uma trava posterior.
             WM_SYNC => {
-                let _ = KillTimer(Some(hwnd), TIMER_UNLOCK);
+                stop_timer(hwnd);
                 tray(hwnd, NIM_MODIFY);
             }
             WM_TIMER if wparam.0 == TIMER_UNLOCK => {
-                let _ = KillTimer(Some(hwnd), TIMER_UNLOCK);
+                stop_timer(hwnd);
                 LOCKED.store(false, Relaxed);
                 tray(hwnd, NIM_MODIFY);
             }
