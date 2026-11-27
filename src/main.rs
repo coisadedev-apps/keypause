@@ -7,7 +7,7 @@ use windows::Win32::System::SystemInformation::GetLocalTime;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
-use windows::core::{PCWSTR, w};
+use windows::core::{Error, HSTRING, PCWSTR, Result, w};
 
 const WM_TRAY: u32 = WM_APP + 1; // clique no ícone da bandeja
 const WM_SYNC: u32 = WM_APP + 2; // o atalho mudou o estado
@@ -24,6 +24,8 @@ static WINDOW: AtomicPtr<c_void> = AtomicPtr::new(std::ptr::null_mut());
 // Hora de destravar em minutos desde a meia-noite; NO_TIMER = trava sem prazo.
 static UNTIL: AtomicU32 = AtomicU32::new(NO_TIMER);
 const NO_TIMER: u32 = u32::MAX;
+// Mensagem que o Explorer manda ao (re)criar a barra de tarefas; o ID só existe em runtime.
+static TASKBAR_CREATED: AtomicU32 = AtomicU32::new(0);
 
 unsafe extern "system" fn hook(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     if code >= 0 {
@@ -64,7 +66,7 @@ unsafe fn tray_icon(id: u16) -> HICON {
     }
 }
 
-unsafe fn tray(hwnd: HWND, action: NOTIFY_ICON_MESSAGE) {
+unsafe fn tray(hwnd: HWND, action: NOTIFY_ICON_MESSAGE) -> bool {
     let locked = LOCKED.load(Relaxed);
     let icon = unsafe { tray_icon(if locked { 3 } else { 2 }) };
     let until = UNTIL.load(Relaxed);
@@ -85,7 +87,7 @@ unsafe fn tray(hwnd: HWND, action: NOTIFY_ICON_MESSAGE) {
     for (d, s) in nid.szTip.iter_mut().zip(tip.encode_utf16()) {
         *d = s;
     }
-    let _ = unsafe { Shell_NotifyIconW(action, &nid) };
+    unsafe { Shell_NotifyIconW(action, &nid) }.as_bool()
 }
 
 unsafe fn stop_timer(hwnd: HWND) {
@@ -114,7 +116,7 @@ unsafe fn menu(hwnd: HWND) {
             ID_LOCK | ID_UNLOCK => {
                 stop_timer(hwnd);
                 LOCKED.store(cmd == ID_LOCK, Relaxed);
-                tray(hwnd, NIM_MODIFY);
+                let _ = tray(hwnd, NIM_MODIFY);
             }
             _ if cmd > ID_LOCK_MIN => {
                 // Reagendar com o mesmo ID substitui um cronômetro anterior.
@@ -123,10 +125,10 @@ unsafe fn menu(hwnd: HWND) {
                 let now = GetLocalTime();
                 UNTIL.store((now.wHour as u32 * 60 + now.wMinute as u32 + min) % (24 * 60), Relaxed);
                 LOCKED.store(true, Relaxed);
-                tray(hwnd, NIM_MODIFY);
+                let _ = tray(hwnd, NIM_MODIFY);
             }
             ID_EXIT => {
-                tray(hwnd, NIM_DELETE);
+                let _ = tray(hwnd, NIM_DELETE);
                 PostQuitMessage(0);
             }
             _ => {}
@@ -140,12 +142,16 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             // Ctrl+Alt+L cancela o cronômetro, senão ele destravaria uma trava posterior.
             WM_SYNC => {
                 stop_timer(hwnd);
-                tray(hwnd, NIM_MODIFY);
+                let _ = tray(hwnd, NIM_MODIFY);
             }
             WM_TIMER if wparam.0 == TIMER_UNLOCK => {
                 stop_timer(hwnd);
                 LOCKED.store(false, Relaxed);
-                tray(hwnd, NIM_MODIFY);
+                let _ = tray(hwnd, NIM_MODIFY);
+            }
+            // Explorer reiniciou: o ícone antigo sumiu junto, então adiciona de novo.
+            _ if msg == TASKBAR_CREATED.load(Relaxed) => {
+                let _ = tray(hwnd, NIM_ADD);
             }
             WM_TRAY if matches!(lparam.0 as u32, WM_LBUTTONUP | WM_RBUTTONUP) => menu(hwnd),
             _ => return DefWindowProcW(hwnd, msg, wparam, lparam),
@@ -154,10 +160,18 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
     LRESULT(0)
 }
 
-// ponytail: se o Explorer reiniciar, o ícone some (falta tratar "TaskbarCreated"). Erros na
-// inicialização fecham o app sem aviso, já que não há console.
-fn main() -> windows::core::Result<()> {
+fn main() {
+    if let Err(e) = unsafe { run() } {
+        // Sem console, a MessageBox é o único jeito de avisar o usuário.
+        let text = HSTRING::from(format!("O KeyPause não conseguiu iniciar.\n\n{}", e.message()));
+        unsafe { MessageBoxW(None, &text, w!("KeyPause"), MB_ICONERROR) };
+        std::process::exit(1);
+    }
+}
+
+unsafe fn run() -> Result<()> {
     unsafe {
+        TASKBAR_CREATED.store(RegisterWindowMessageW(w!("TaskbarCreated")), Relaxed);
         let instance: HINSTANCE = GetModuleHandleW(None)?.into();
         let class = w!("KeyPause");
         RegisterClassW(&WNDCLASSW {
@@ -169,9 +183,15 @@ fn main() -> windows::core::Result<()> {
         // Janela invisível só para receber os cliques da bandeja.
         let hwnd = CreateWindowExW(WINDOW_EX_STYLE(0), class, class, WINDOW_STYLE(0), 0, 0, 0, 0, None, None, Some(instance), None)?;
         WINDOW.store(hwnd.0, Relaxed);
-        tray(hwnd, NIM_ADD);
 
+        // Hook antes do ícone: se o hook falhar, não sobra ícone fantasma na bandeja.
         let _hook = SetWindowsHookExW(WH_KEYBOARD_LL, Some(hook), None, 0)?;
+        // ponytail: se um dia iniciar com o Windows, o Explorer pode ainda não estar pronto
+        // e isso falharia; aí trocar o erro por esperar o TaskbarCreated.
+        if !tray(hwnd, NIM_ADD) {
+            return Err(Error::new(E_FAIL, "Não foi possível criar o ícone na bandeja do sistema."));
+        }
+
         let mut msg = MSG::default();
         while GetMessageW(&mut msg, None, 0, 0).as_bool() {
             DispatchMessageW(&msg);
