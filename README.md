@@ -1,0 +1,23 @@
+# KeyPause
+
+App pequeno para Windows que trava o teclado temporariamente — para limpar o teclado, deixar uma criança mexer no PC sem bagunçar nada, etc.
+
+- **Ctrl+Alt+L** trava e destrava (funciona mesmo com o teclado travado).
+- **Ctrl+Alt+Del** nunca é bloqueado (proteção do Windows) e serve como saída de emergência.
+- O app não grava nem envia nenhuma tecla.
+
+## Compilar
+
+Precisa de Rust e do target do Windows. No Fedora, o cross-compile usa `mingw64-gcc`:
+
+```bash
+cargo build --target x86_64-pc-windows-gnu
+```
+
+O executável fica em `target/x86_64-pc-windows-gnu/debug/keypause.exe`.
+
+## Licença
+
+Código sob [GPL-3.0](LICENSE).
+
+O nome "KeyPause" e o ícone do app **não** estão cobertos pela licença. Forks devem usar outro nome e outro ícone.
