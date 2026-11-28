@@ -172,7 +172,9 @@ unsafe fn trial_expired() -> Option<String> {
         return None;
     }
     let license = StoreContext::GetDefault().ok()?.GetAppLicenseAsync().ok()?.join().ok()?;
-    let expired = license.IsTrial().ok()? && !license.IsActive().ok()?;
+    // SkuStoreId vazio = pacote instalado fora da Store (sideload): roda como versão completa.
+    let from_store = !license.SkuStoreId().ok()?.is_empty();
+    let expired = from_store && license.IsTrial().ok()? && !license.IsActive().ok()?;
     expired.then(|| String::from_utf16_lossy(&buf[..len as usize - 1])) // len inclui o \0
 }
 
