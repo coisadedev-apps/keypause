@@ -1,4 +1,14 @@
-# KeyPause
+<p align="center">
+  <img src="assets/keypause_512.png" width="128" alt="Ícone do KeyPause">
+</p>
+
+<h1 align="center">KeyPause</h1>
+
+<p align="center">
+  <a href="https://apps.microsoft.com/detail/9P5LQDDVNPMB">
+    <img src="https://get.microsoft.com/images/pt-br%20dark.svg" width="200" alt="Baixar na Microsoft Store">
+  </a>
+</p>
 
 App pequeno para Windows que trava o teclado temporariamente — para limpar o teclado, deixar uma criança mexer no PC sem bagunçar nada, etc.
 
