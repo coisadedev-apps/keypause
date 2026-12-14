@@ -2,3 +2,6 @@
 1 ICON "assets/keypause.ico"
 2 ICON "assets/tray_unlocked.ico"
 3 ICON "assets/tray_locked.ico"
+
+// Manifesto da aplicação (RT_MANIFEST = 24, ID 1): Common Controls v6 e DPI.
+1 24 "keypause.exe.manifest"

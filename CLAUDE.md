@@ -21,7 +21,15 @@ App pequeno para Windows que bloqueia o teclado temporariamente (para limpar o t
 1. Hook global de teclado: `SetWindowsHookEx(WH_KEYBOARD_LL)`; travado → callback retorna 1. — feito e testado na VM
 2. Atalho global Ctrl+Alt+L para travar e destravar, funcionando mesmo travado. — feito e testado na VM
 3. Ícone na bandeja do sistema com menu: Travar / Destravar / Sair. O ícone indica o estado (travado ou não). Remover a janela de console (`#![windows_subsystem = "windows"]`). — feito e testado na VM (ícones próprios em assets/, embutidos via keypause.rc + build.rs)
-4. Destravamento automático por tempo: opções no menu da bandeja "Travar por 5 / 15 / 30 min".
+4. Destravamento automático por tempo: opções no menu da bandeja "Travar por 5 / 15 / 30 min". — feito (versão 1.0.0, na Store)
+
+## Versão 1.1 — pronta (falta testar na VM e enviar à Store)
+Plano em `Claude outputs/versao-1.1.md`.
+- Bloqueio de mouse (`WH_MOUSE_LL`). Estado em bits (`LOCK`: teclado = 1, mouse = 2). Menu: Travar teclado / mouse / tudo, cada um Agora ou 5/15/30 min, e Destravar tudo.
+- Ctrl+Alt+L destrava tudo; com nada travado, trava só o teclado.
+- Tooltip diz o que está travado; aviso no canto da tela ao mexer no que está travado.
+- Janela de boas-vindas (TaskDialog, manifesto Common Controls v6), balão de abertura, "Ajuda e sobre", instância única.
+- Interface em português e inglês (conforme o idioma do Windows).
 
 ## Regras
 - Ctrl+Alt+Del não pode ser bloqueado (proteção do Windows). É a saída de emergência.
@@ -29,7 +37,7 @@ App pequeno para Windows que bloqueia o teclado temporariamente (para limpar o t
 - Uma tarefa por vez, com o menor diff possível. Sem abstrações antecipadas.
 
 ## Depois do MVP (não fazer agora)
-- Bloquear só algumas teclas, bloquear o mouse, empacotar em MSIX para a Store, tela de configurações.
+- Bloquear só algumas teclas, tela de configurações.
 
 ## Store (decidido)
 - Preço base R$ 9,99, com promoção de lançamento a R$ 4,99 (30–60 dias) e teste grátis de 7 dias.

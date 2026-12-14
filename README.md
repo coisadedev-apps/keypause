@@ -10,20 +10,22 @@
   </a>
 </p>
 
-App pequeno para Windows que trava o teclado temporariamente — para limpar o teclado, deixar uma criança mexer no PC sem bagunçar nada, etc.
+App pequeno para Windows que trava o teclado, o mouse ou os dois temporariamente — para limpar o teclado, deixar uma criança assistir a um vídeo no PC sem bagunçar nada, etc.
 
-- Fica na bandeja do sistema, perto do relógio. Clique no ícone para **Travar**, **Destravar** ou **Sair**. O ícone muda quando o teclado está travado.
-- **Travar por 5 / 15 / 30 min** destrava sozinho no fim do tempo. Passe o mouse no ícone para ver até que horas fica travado.
-- **Ctrl+Alt+L** trava e destrava a qualquer momento (funciona mesmo com o teclado travado).
-- Janelas abertas como administrador (por exemplo, o Gerenciador de Tarefas) não são bloqueadas, por proteção do Windows. Ao voltar para qualquer outra janela, o bloqueio continua valendo.
-- **Ctrl+Alt+Del** nunca é bloqueado (proteção do Windows) e serve como saída de emergência.
-- O app não grava nem envia nenhuma tecla.
+- Fica na bandeja do sistema, perto do relógio. Clique no ícone e escolha **Travar teclado**, **Travar mouse** ou **Travar tudo**, na hora ou por 5, 15 ou 30 minutos (destrava sozinho no fim do tempo). **Destravar tudo** libera na hora.
+- O ícone muda quando algo está travado. Passe o mouse nele para ver o que está travado e até que horas. Se você mexer no que está travado, um aviso no canto da tela lembra como destravar.
+- **Ctrl+Alt+L** destrava tudo a qualquer momento, mesmo com o mouse travado. Com nada travado, ele trava o teclado.
+- Na primeira abertura, uma janela de boas-vindas explica como usar. Ela pode ser aberta de novo pelo item **Ajuda e sobre** do menu.
+- Janelas abertas como administrador (por exemplo, o Gerenciador de Tarefas) não são bloqueadas, nem pelo teclado nem pelo mouse, por proteção do Windows. Ao voltar para qualquer outra janela, o bloqueio continua valendo.
+- **Ctrl+Alt+Del** nunca é bloqueado (proteção do Windows) e serve como saída de emergência, mesmo com o teclado e o mouse travados.
+- O app não grava nem envia nenhuma tecla nem movimento do mouse.
 
 ## Compilar
 
-Precisa de Rust e do target do Windows. No Fedora, o cross-compile usa `mingw64-gcc`:
+Precisa de Rust e do target do Windows. No Fedora:
 
 ```bash
+sudo dnf install mingw64-rust   # já instala o mingw64-gcc
 cargo build --target x86_64-pc-windows-gnu
 ```
 

@@ -9,7 +9,7 @@
   <Identity
     Name="CoisadeDevApps.KeyPause"
     Publisher="CN=0FDA07E2-F9C2-4392-B8D1-8839B0F49B1A"
-    Version="1.0.0.0"
+    Version="1.1.0.0"
     ProcessorArchitecture="x64" />
 
   <Properties>
