@@ -30,7 +30,7 @@ A small app for Windows (and [Linux](#linux)) that temporarily locks your keyboa
 KeyPause also runs on Linux (Fedora), on Wayland and X11, with the same menu, timer and Ctrl+Alt+L. Install it from COPR:
 
 ```bash
-sudo dnf copr enable coisadedev-apps/keypause
+sudo dnf copr enable igorgbr/Keypause
 sudo dnf install keypause
 ```
 

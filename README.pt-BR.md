@@ -30,7 +30,7 @@ App pequeno para Windows (e [Linux](#linux)) que trava o teclado, o mouse ou os 
 O KeyPause também roda no Linux (Fedora), no Wayland e no X11, com o mesmo menu, cronômetro e Ctrl+Alt+L. Instale pelo COPR:
 
 ```bash
-sudo dnf copr enable coisadedev-apps/keypause
+sudo dnf copr enable igorgbr/Keypause
 sudo dnf install keypause
 ```
 
