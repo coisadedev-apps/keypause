@@ -10,6 +10,7 @@ windows = { version = "0.62", default-features = false, features = ["Win32_Found
 evdev = "0.13"
 libc = "0.2"
 ksni = { version = "0.3", features = ["blocking"] }
+notify-rust = "~4.18" # 4.19 passa para o zbus 6; o ksni 0.3 usa o zbus 5 (evita duas cópias)
 
 [build-dependencies]
 embed-resource = "3.0.12"

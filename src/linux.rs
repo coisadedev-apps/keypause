@@ -1,14 +1,19 @@
 // KeyPause para Linux. Trava com EVIOCGRAB: o kernel passa a entregar os eventos só para
 // o KeyPause, então funciona no Wayland e no X11 sem depender do compositor.
 // Bandeja e menu pelo ksni (StatusNotifierItem: KDE, e GNOME com a extensão AppIndicator).
+// Avisos pelas notificações do sistema (no Wayland um app não pode desenhar por cima de tudo).
 // O app nunca guarda nem imprime teclas: só olha Ctrl, Alt e L.
-use evdev::{AbsoluteAxisCode, Device, EventSummary, KeyCode, PropType, RelativeAxisCode};
+use evdev::{AbsoluteAxisCode, Device, EventSummary, EventType, KeyCode, PropType, RelativeAxisCode};
 use ksni::blocking::TrayMethods;
+use notify_rust::{Hint, Notification, NotificationHandle};
 use std::os::fd::{AsRawFd, RawFd};
+use std::os::linux::net::SocketAddrExt;
+use std::os::unix::net::{SocketAddr, UnixListener, UnixStream};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering::Relaxed};
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock, mpsc};
 use std::time::{Duration, Instant};
-use std::{fs, io, process, thread};
+use std::{env, fs, io, process, thread};
 
 // O que está travado, em bits (igual ao win.rs).
 const KB: u8 = 1;
@@ -18,11 +23,13 @@ static CTRL: AtomicBool = AtomicBool::new(false);
 static ALT: AtomicBool = AtomicBool::new(false);
 
 // Dispositivos em uso. O fd pertence à thread de leitura; ela só fecha o fd (solta o Device)
-// depois de sair desta lista, então apply() nunca usa um fd já fechado.
+// depois de sair desta lista, então apply() nunca usa um fd já fechado. `grabbed` é
+// compartilhado com a thread de leitura, que usa para saber se um evento foi bloqueado.
 struct Slot {
+    name: String,
     fd: RawFd,
     bits: u8,
-    grabbed: bool,
+    grabbed: Arc<AtomicBool>,
 }
 static DEVICES: Mutex<Vec<Slot>> = Mutex::new(Vec::new());
 
@@ -35,23 +42,49 @@ struct Timer {
 static TIMER: Mutex<Option<Timer>> = Mutex::new(None);
 static TRAY: OnceLock<ksni::blocking::Handle<KeyPauseTray>> = OnceLock::new();
 
-// Textos visíveis (os mesmos do win.rs). Só português por enquanto; inglês na Tarefa 4.
+// Aviso de trava: HINT_ON evita mandar uma notificação a cada evento bloqueado; só a primeira
+// manda, e ele volta a false 3 s depois.
+static HINT_ON: AtomicBool = AtomicBool::new(false);
+
+// Notificações saem por uma thread própria, para a leitura dos dispositivos nunca esperar o D-Bus.
+enum Note {
+    Hint,
+    Text(&'static str, &'static str),
+}
+static NOTES: OnceLock<mpsc::Sender<Note>> = OnceLock::new();
+
+// Textos visíveis. Menu, tooltip e aviso são os mesmos do win.rs.
 // As listas de 4 são indexadas pelo LOCK: livre, teclado, mouse, tudo.
+// Os pares são (título, corpo) de notificação.
 struct Texts {
     menu_lock: [&'static str; 3], // teclado, mouse, tudo
     menu_times: [&'static str; 4], // agora, 5, 15, 30 min
     menu_unlock: &'static str,
+    menu_help: &'static str,
     menu_exit: &'static str,
+    help_url: &'static str,
     tip: [&'static str; 4],
     tip_until: &'static str,
     tip_unlock: &'static str,
+    hint: [&'static str; 4], // "título\ncorpo"; o índice 0 nunca aparece
+    welcome: (&'static str, &'static str),
+    running: (&'static str, &'static str),
+    already_running: (&'static str, &'static str),
+    no_tray: (&'static str, &'static str),
+    no_permission: (&'static str, &'static str),
+    no_keyboard: &'static str,
 }
+
+const UDEV_COMMAND: &str = "sudo cp packaging/linux/70-keypause.rules /etc/udev/rules.d/ && \
+    sudo udevadm control --reload && sudo udevadm trigger --subsystem-match=input";
 
 const PT: Texts = Texts {
     menu_lock: ["Travar teclado", "Travar mouse", "Travar tudo"],
     menu_times: ["Agora", "Por 5 min", "Por 15 min", "Por 30 min"],
     menu_unlock: "Destravar tudo",
+    menu_help: "Ajuda e sobre",
     menu_exit: "Sair",
+    help_url: "https://github.com/coisadedev-apps/keypause/blob/main/README.pt-BR.md",
     tip: [
         "KeyPause: livre (Ctrl+Alt+L trava o teclado)",
         "KeyPause: teclado travado",
@@ -60,20 +93,78 @@ const PT: Texts = Texts {
     ],
     tip_until: " até ",
     tip_unlock: " (Ctrl+Alt+L destrava)",
+    hint: [
+        "",
+        "Teclado travado pelo KeyPause\nCtrl+Alt+L destrava",
+        "Mouse travado pelo KeyPause\nCtrl+Alt+L destrava",
+        "Teclado e mouse travados pelo KeyPause\nCtrl+Alt+L destrava",
+    ],
+    welcome: (
+        "Bem-vindo ao KeyPause",
+        "1. O ícone fica na bandeja do sistema.\n\
+         2. Clique nele e escolha o que travar: o teclado, o mouse ou os dois.\n\
+         3. Ctrl+Alt+L trava o teclado e destrava tudo a qualquer momento.",
+    ),
+    running: ("KeyPause está rodando", "Clique no ícone da bandeja ou use Ctrl+Alt+L."),
+    already_running: ("KeyPause já está rodando", "Clique no ícone da bandeja ou use Ctrl+Alt+L."),
+    no_tray: (
+        "Ícone da bandeja indisponível",
+        "No GNOME, instale e ative a extensão AppIndicator para ver o ícone. Ctrl+Alt+L continua funcionando.",
+    ),
+    no_permission: (
+        "Sem permissão para ler o teclado",
+        "Instale a regra udev do KeyPause e abra o app de novo:",
+    ),
+    no_keyboard: "Nenhum teclado encontrado.",
 };
 
+const EN: Texts = Texts {
+    menu_lock: ["Lock keyboard", "Lock mouse", "Lock everything"],
+    menu_times: ["Now", "For 5 min", "For 15 min", "For 30 min"],
+    menu_unlock: "Unlock everything",
+    menu_help: "Help and about",
+    menu_exit: "Exit",
+    help_url: "https://github.com/coisadedev-apps/keypause",
+    tip: [
+        "KeyPause: free (Ctrl+Alt+L locks the keyboard)",
+        "KeyPause: keyboard locked",
+        "KeyPause: mouse locked",
+        "KeyPause: keyboard and mouse locked",
+    ],
+    tip_until: " until ",
+    tip_unlock: " (Ctrl+Alt+L unlocks)",
+    hint: [
+        "",
+        "Keyboard locked by KeyPause\nCtrl+Alt+L unlocks",
+        "Mouse locked by KeyPause\nCtrl+Alt+L unlocks",
+        "Keyboard and mouse locked by KeyPause\nCtrl+Alt+L unlocks",
+    ],
+    welcome: (
+        "Welcome to KeyPause",
+        "1. The icon sits in the system tray.\n\
+         2. Click it and choose what to lock: the keyboard, the mouse or both.\n\
+         3. Ctrl+Alt+L locks the keyboard and unlocks everything at any time.",
+    ),
+    running: ("KeyPause is running", "Click the tray icon or use Ctrl+Alt+L."),
+    already_running: ("KeyPause is already running", "Click the tray icon or use Ctrl+Alt+L."),
+    no_tray: (
+        "Tray icon unavailable",
+        "On GNOME, install and enable the AppIndicator extension to see the icon. Ctrl+Alt+L still works.",
+    ),
+    no_permission: ("No permission to read the keyboard", "Install the KeyPause udev rule and open the app again:"),
+    no_keyboard: "No keyboard found.",
+};
+
+// Português se a primeira variável não vazia entre LC_ALL, LC_MESSAGES e LANG começar com "pt".
 fn texts() -> &'static Texts {
-    &PT
+    let lang = ["LC_ALL", "LC_MESSAGES", "LANG"].iter().filter_map(|v| env::var(v).ok()).find(|v| !v.is_empty());
+    if lang.is_some_and(|v| v.starts_with("pt")) { &PT } else { &EN }
 }
 
 // ioctls do evdev (linux/input.h): _IOC(dir, 'E', nr, size) = dir << 30 | size << 16 | 'E' << 8 | nr.
 const KEY_BYTES: usize = 0x300 / 8; // bitmap de teclas: KEY_MAX = 0x2ff
 const EVIOCGRAB: libc::c_ulong = 1 << 30 | 4 << 16 | 0x45 << 8 | 0x90; // _IOW('E', 0x90, int)
 const EVIOCGKEY: libc::c_ulong = 2 << 30 | (KEY_BYTES as libc::c_ulong) << 16 | 0x45 << 8 | 0x18; // _IOR('E', 0x18, len)
-
-const UDEV_HINT: &str = "Sem permissão para ler o teclado. Instale a regra udev do KeyPause:\n  \
-    sudo cp packaging/linux/70-keypause.rules /etc/udev/rules.d/ && sudo udevadm control --reload && \
-    sudo udevadm trigger --subsystem-match=input";
 
 // Teclado: tem A, L e Ctrl (deixa de fora botão de energia, volume, webcam).
 // Mouse: botão esquerdo e eixo X, sem ser tela de toque (DIRECT), igual ao Windows.
@@ -98,23 +189,16 @@ fn pressed(fd: RawFd) -> bool {
     r >= 0 && keys.iter().any(|&b| b != 0)
 }
 
-fn set_grab(fd: RawFd, on: bool) -> bool {
-    let ok = unsafe { libc::ioctl(fd, EVIOCGRAB, on as libc::c_int) } == 0;
-    if !ok {
-        eprintln!("EVIOCGRAB({on}) falhou: {}", io::Error::last_os_error());
-    }
-    ok
-}
 
 // Pega ou solta cada dispositivo conforme LOCK. Antes de pegar, espera soltar tudo (até 2 s):
 // se o grab acontece com Ctrl e Alt ainda apertados (Ctrl+Alt+L), o compositor nunca vê eles
 // soltarem e fica com Ctrl+Alt "preso". Soltar é na hora.
 fn apply() {
     let lock = LOCK.load(Relaxed);
-    let mut devices = DEVICES.lock().unwrap();
-    for d in devices.iter_mut() {
+    let devices = DEVICES.lock().unwrap();
+    for d in devices.iter() {
         let want = lock & d.bits != 0;
-        if want == d.grabbed {
+        if want == d.grabbed.load(Relaxed) {
             continue;
         }
         if want {
@@ -125,8 +209,12 @@ fn apply() {
                 thread::sleep(Duration::from_millis(20));
             }
         }
-        if set_grab(d.fd, want) {
-            d.grabbed = want;
+        if unsafe { libc::ioctl(d.fd, EVIOCGRAB, want as libc::c_int) } == 0 {
+            d.grabbed.store(want, Relaxed);
+            #[cfg(debug_assertions)]
+            eprintln!("[debug] grab({want}) ok: {}", d.name);
+        } else {
+            eprintln!("grab({want}) falhou: {}: {}", d.name, io::Error::last_os_error());
         }
     }
 }
@@ -181,6 +269,65 @@ fn timer_thread() {
             }
         }
     });
+}
+
+// Mostra uma notificação. hint = aviso de trava: some em 3 s e é transitório (não fica no
+// histórico de notificações).
+fn notify(title: &str, body: &str, hint: bool) -> Option<NotificationHandle> {
+    let mut n = Notification::new();
+    n.appname("KeyPause").summary(title).body(body);
+    if hint {
+        n.timeout(3000).hint(Hint::Transient(true));
+    }
+    n.show().inspect_err(|e| eprintln!("Notificação falhou: {e}")).ok()
+}
+
+fn send(note: Note) {
+    if let Some(tx) = NOTES.get() {
+        let _ = tx.send(note);
+    }
+}
+
+fn notifier_thread() {
+    let (tx, rx) = mpsc::channel();
+    let _ = NOTES.set(tx);
+    thread::spawn(move || {
+        // Fecha o aviso anterior e abre outro, em vez de substituir pelo id: substituir uma
+        // notificação que já sumiu da tela não mostra nada de novo.
+        let mut last: Option<NotificationHandle> = None;
+        for note in rx {
+            match note {
+                Note::Hint => {
+                    let lock = LOCK.load(Relaxed);
+                    if lock == 0 {
+                        // Destravou entre o evento e esta mensagem.
+                        HINT_ON.store(false, Relaxed);
+                        continue;
+                    }
+                    let (title, body) = texts().hint[lock as usize].split_once('\n').unwrap_or_default();
+                    #[cfg(debug_assertions)]
+                    eprintln!("[debug] aviso disparado: {title}");
+                    if let Some(old) = last.take() {
+                        old.close();
+                    }
+                    last = notify(title, body, true);
+                    thread::spawn(|| {
+                        thread::sleep(Duration::from_secs(3));
+                        HINT_ON.store(false, Relaxed);
+                    });
+                }
+                Note::Text(title, body) => {
+                    notify(title, body, false);
+                }
+            }
+        }
+    });
+}
+
+fn request_hint() {
+    if !HINT_ON.swap(true, Relaxed) {
+        send(Note::Hint);
+    }
 }
 
 // Ícones da bandeja em RGBA cru, gerados dos .ico do Windows (quadros de 32 e 64 px):
@@ -249,6 +396,20 @@ impl ksni::Tray for KeyPauseTray {
         items.push(MenuItem::Separator);
         items.push(
             StandardItem {
+                label: t.menu_help.into(),
+                activate: Box::new(|_| {
+                    let url = texts().help_url;
+                    // O menu não espera; a thread só recolhe o xdg-open quando ele termina.
+                    thread::spawn(move || {
+                        let _ = process::Command::new("xdg-open").arg(url).status();
+                    });
+                }),
+                ..Default::default()
+            }
+            .into(),
+        );
+        items.push(
+            StandardItem {
                 label: t.menu_exit.into(),
                 activate: Box::new(|_| {
                     // Sair também soltaria os grabs (o kernel solta ao fechar os fds); soltar antes deixa explícito.
@@ -266,24 +427,38 @@ impl ksni::Tray for KeyPauseTray {
 
 // Uma thread por dispositivo. Mesmo com grab, os eventos continuam chegando aqui (o grab é
 // deste fd), por isso o Ctrl+Alt+L funciona travado.
-fn read(mut dev: Device, fd: RawFd, bits: u8) {
+fn read(mut dev: Device, fd: RawFd, bits: u8, grabbed: Arc<AtomicBool>) {
     while let Ok(events) = dev.fetch_events() {
-        if bits & KB == 0 {
-            continue;
-        }
         for ev in events {
-            if let EventSummary::Key(_, code, value) = ev.destructure() {
-                let down = value != 0; // 1 = apertou, 2 = repetição, 0 = soltou
-                match code {
-                    KeyCode::KEY_LEFTCTRL | KeyCode::KEY_RIGHTCTRL => CTRL.store(down, Relaxed),
-                    KeyCode::KEY_LEFTALT | KeyCode::KEY_RIGHTALT => ALT.store(down, Relaxed),
-                    // KEY_L é a posição física (a tecla L no ABNT2 e no QWERTY).
-                    // Com algo travado destrava tudo; com nada travado, trava só o teclado.
-                    KeyCode::KEY_L if value == 1 && CTRL.load(Relaxed) && ALT.load(Relaxed) => {
-                        set_lock(if LOCK.load(Relaxed) != 0 { 0 } else { KB }, 0)
+            // Bloqueado = o dispositivo está pego (não basta o LOCK: logo depois do Ctrl+Alt+L,
+            // o grab ainda espera as teclas serem soltas, e essas solturas passam).
+            let mut blocked = grabbed.load(Relaxed)
+                && matches!(ev.event_type(), EventType::KEY | EventType::RELATIVE | EventType::ABSOLUTE);
+            if bits & KB != 0 {
+                if let EventSummary::Key(_, code, value) = ev.destructure() {
+                    let down = value != 0; // 1 = apertou, 2 = repetição, 0 = soltou
+                    match code {
+                        // Soltar Ctrl/Alt não conta como tentativa de usar o teclado.
+                        KeyCode::KEY_LEFTCTRL | KeyCode::KEY_RIGHTCTRL => {
+                            CTRL.store(down, Relaxed);
+                            blocked &= down;
+                        }
+                        KeyCode::KEY_LEFTALT | KeyCode::KEY_RIGHTALT => {
+                            ALT.store(down, Relaxed);
+                            blocked &= down;
+                        }
+                        // KEY_L é a posição física (a tecla L no ABNT2 e no QWERTY).
+                        // Com algo travado destrava tudo; com nada travado, trava só o teclado.
+                        KeyCode::KEY_L if value == 1 && CTRL.load(Relaxed) && ALT.load(Relaxed) => {
+                            blocked = false;
+                            set_lock(if LOCK.load(Relaxed) != 0 { 0 } else { KB }, 0);
+                        }
+                        _ => {}
                     }
-                    _ => {}
                 }
+            }
+            if blocked {
+                request_hint();
             }
         }
     }
@@ -300,6 +475,47 @@ fn permission_denied() -> bool {
         .flatten()
         .filter(|e| e.file_name().as_encoded_bytes().starts_with(b"event"))
         .any(|e| fs::File::open(e.path()).is_err_and(|err| err.kind() == io::ErrorKind::PermissionDenied))
+}
+
+// Instância única por usuário: socket Unix abstrato (sem arquivo para limpar; o sistema libera
+// o nome se o app morrer). A segunda cópia só conecta, para a primeira avisar, e sai.
+fn single_instance() {
+    let uid = unsafe { libc::getuid() };
+    let Ok(addr) = SocketAddr::from_abstract_name(format!("keypause-{uid}")) else { return };
+    match UnixListener::bind_addr(&addr) {
+        Ok(listener) => {
+            thread::spawn(move || {
+                for _ in listener.incoming() {
+                    let (title, body) = texts().already_running;
+                    send(Note::Text(title, body));
+                }
+            });
+        }
+        Err(e) if e.kind() == io::ErrorKind::AddrInUse => {
+            let _ = UnixStream::connect_addr(&addr);
+            process::exit(0);
+        }
+        Err(e) => eprintln!("Instância única indisponível: {e}"),
+    }
+}
+
+// Primeira abertura: boas-vindas com os 3 passos. Depois: só o aviso curto "está rodando".
+fn welcome() {
+    let t = texts();
+    let config = env::var_os("XDG_CONFIG_HOME")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| env::var_os("HOME").map(|home| PathBuf::from(home).join(".config")));
+    let Some(dir) = config.map(|c| c.join("keypause")) else { return };
+    let marker = dir.join("welcome-shown");
+    if marker.exists() {
+        send(Note::Text(t.running.0, t.running.1));
+    } else {
+        send(Note::Text(t.welcome.0, t.welcome.1));
+        if let Err(e) = fs::create_dir_all(&dir).and_then(|_| fs::write(&marker, "")) {
+            eprintln!("Não foi possível criar {}: {e}", marker.display());
+        }
+    }
 }
 
 // Só em build de debug, e só para não ficar preso durante os testes: travado por mais de 60 s
@@ -320,6 +536,10 @@ fn debug_watchdog() {
 }
 
 pub fn main() {
+    notifier_thread();
+    single_instance();
+    let t = texts();
+
     let mut threads = Vec::new();
     let mut keyboards = 0;
     for (path, dev) in evdev::enumerate() {
@@ -337,11 +557,22 @@ pub fn main() {
             keyboards += 1;
         }
         let fd = dev.as_raw_fd();
-        DEVICES.lock().unwrap().push(Slot { fd, bits, grabbed: false });
-        threads.push(thread::spawn(move || read(dev, fd, bits)));
+        let grabbed = Arc::new(AtomicBool::new(false));
+        let name = dev.name().unwrap_or("?").to_string();
+        DEVICES.lock().unwrap().push(Slot { name, fd, bits, grabbed: grabbed.clone() });
+        threads.push(thread::spawn(move || read(dev, fd, bits, grabbed)));
     }
     if keyboards == 0 {
-        eprintln!("{}", if permission_denied() { UDEV_HINT } else { "Nenhum teclado encontrado." });
+        if permission_denied() {
+            // Também como notificação: quem abre pelo menu de aplicativos não vê o terminal.
+            // Mostrada direto (não pela thread), porque o processo sai logo em seguida.
+            let (title, body) = t.no_permission;
+            let body = format!("{body}\n{UDEV_COMMAND}");
+            eprintln!("{title}\n{body}");
+            notify(title, &body, false);
+        } else {
+            eprintln!("{}", t.no_keyboard);
+        }
         process::exit(1);
     }
 
@@ -353,12 +584,13 @@ pub fn main() {
             let _ = TRAY.set(handle);
         }
         // Caso do GNOME sem a extensão AppIndicator: segue só com o Ctrl+Alt+L.
-        Err(e) => eprintln!(
-            "Sem ícone na bandeja ({e:?}). No GNOME, instale e ative a extensão AppIndicator \
-             (gnome-shell-extension-appindicator). O Ctrl+Alt+L continua funcionando."
-        ),
+        Err(e) => {
+            eprintln!("{} ({e:?}): {}", t.no_tray.0, t.no_tray.1);
+            send(Note::Text(t.no_tray.0, t.no_tray.1));
+        }
     }
-    eprintln!("KeyPause rodando. Ctrl+Alt+L trava e destrava o teclado.");
+    welcome();
+    eprintln!("{}", t.running.0);
 
     // A bandeja roda nas threads do ksni; a principal só espera as de leitura.
     for t in threads {
