@@ -114,7 +114,8 @@ const PT: Texts = Texts {
     ),
     no_permission: (
         "Sem permissão para ler o teclado",
-        "Instale a regra udev do KeyPause e abra o app de novo:",
+        "Falta a regra udev do KeyPause. Instalou pelo pacote? Rode \"sudo dnf reinstall keypause\" e abra o app de novo. \
+         Compilou do código? Na pasta do repositório:",
     ),
     no_keyboard: "Nenhum teclado encontrado.",
 };
@@ -152,7 +153,11 @@ const EN: Texts = Texts {
         "Tray icon unavailable",
         "On GNOME, install and enable the AppIndicator extension to see the icon. Ctrl+Alt+L still works.",
     ),
-    no_permission: ("No permission to read the keyboard", "Install the KeyPause udev rule and open the app again:"),
+    no_permission: (
+        "No permission to read the keyboard",
+        "The KeyPause udev rule is missing. Installed the package? Run \"sudo dnf reinstall keypause\" and open the app again. \
+         Built from source? In the repository folder:",
+    ),
     no_keyboard: "No keyboard found.",
 };
 

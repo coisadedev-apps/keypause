@@ -4,7 +4,7 @@
 
 Last updated: December 15, 2026
 
-KeyPause is a Windows app that temporarily locks the keyboard, the mouse or both.
+KeyPause is a Windows and Linux app that temporarily locks the keyboard, the mouse or both.
 
 **KeyPause does not collect, store, or send any personal data.**
 
@@ -12,6 +12,8 @@ KeyPause is a Windows app that temporarily locks the keyboard, the mouse or both
 - The only thing the app saves is the "Don't show this again" choice from the welcome window, stored locally in the Windows registry of your user account.
 - The app does not send any data over the internet. In the Microsoft Store version, it only checks its license (for example, whether the free trial is still active) through the Store's own service, operated by Microsoft.
 - The app does not use cookies, accounts, ads, analytics, or third-party services.
+
+On Linux the same applies: the app reads keyboards and mice only to detect Ctrl+Alt+L and to block them, and nothing is recorded or sent. The only thing it saves is an empty file (`~/.config/keypause/welcome-shown`) marking that the welcome notification was shown.
 
 If you bought KeyPause from the Microsoft Store, the purchase is processed by Microsoft under the [Microsoft Privacy Statement](https://privacy.microsoft.com/). KeyPause does not receive your payment details.
 

@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=KeyPause
+Comment=Temporarily lock your keyboard, your mouse or both
+Comment[pt_BR]=Trave o teclado, o mouse ou os dois temporariamente
+Exec=keypause
+Icon=io.github.coisadedev_apps.keypause
+Terminal=false
+Categories=Utility;
+Keywords=keyboard;mouse;lock;block;clean;
+Keywords[pt_BR]=teclado;mouse;travar;bloquear;limpar;

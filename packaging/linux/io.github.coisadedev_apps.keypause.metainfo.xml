@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.coisadedev_apps.keypause</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-only</project_license>
+  <name>KeyPause</name>
+  <summary>Temporarily lock your keyboard, your mouse or both</summary>
+  <summary xml:lang="pt-BR">Trave o teclado, o mouse ou os dois temporariamente</summary>
+  <developer id="io.github.coisadedev_apps">
+    <name>Coisa de Dev Apps</name>
+  </developer>
+  <description>
+    <p>Need to clean your keyboard without typing a mess of random letters? Letting a child watch a video on your PC without worrying they'll click something they shouldn't? KeyPause pauses your keyboard, your mouse or both, and brings them back whenever you want.</p>
+    <p xml:lang="pt-BR">Precisa limpar o teclado sem digitar um monte de letras sem querer? Vai deixar uma criança assistir a um vídeo no computador sem medo de ela clicar onde não deve? O KeyPause pausa o teclado, o mouse ou os dois e libera quando você quiser.</p>
+    <p>The app sits quietly in the system tray. From its icon you choose what to lock, right away or for a set time, and it unlocks on its own when the time is up. The icon changes color so you always know when something is locked.</p>
+    <p xml:lang="pt-BR">O app fica discreto na bandeja do sistema. Pelo ícone, você escolhe o que travar, na hora ou por um tempo definido, e ele destrava sozinho no fim. O ícone muda de cor para mostrar quando algo está travado.</p>
+    <ul>
+      <li>Lock the keyboard, the mouse or everything, right away or for 5, 15 or 30 minutes.</li>
+      <li xml:lang="pt-BR">Travar teclado, travar mouse ou travar tudo, na hora ou por 5, 15 ou 30 minutos.</li>
+      <li>Ctrl+Alt+L unlocks everything at any time, even with the mouse locked.</li>
+      <li xml:lang="pt-BR">Ctrl+Alt+L destrava tudo a qualquer momento, mesmo com o mouse travado.</li>
+      <li>If you forget you locked it, a notification reminds you what's locked and how to unlock it.</li>
+      <li xml:lang="pt-BR">Se esquecer que travou, uma notificação lembra o que está travado e como destravar.</li>
+      <li>Works with wired, wireless and Bluetooth mice and touchpads, on Wayland and X11.</li>
+      <li xml:lang="pt-BR">Funciona com mouse com fio, sem fio, Bluetooth e touchpad, no Wayland e no X11.</li>
+    </ul>
+    <p>Privacy first: KeyPause does not record, store or send any keystrokes or mouse movements. No account, no ads, no data collection.</p>
+    <p xml:lang="pt-BR">Privacidade em primeiro lugar: o KeyPause não grava, não armazena e não envia nenhuma tecla nem movimento do mouse. Não há conta, anúncios nem coleta de dados.</p>
+    <p>Safety: a keyboard or mouse plugged in while everything is locked stays free, and closing the app releases everything, so you can never get stuck.</p>
+    <p xml:lang="pt-BR">Segurança: um teclado ou mouse plugado com tudo travado fica livre, e fechar o app solta tudo, então você nunca fica preso.</p>
+  </description>
+  <launchable type="desktop-id">io.github.coisadedev_apps.keypause.desktop</launchable>
+  <url type="homepage">https://github.com/coisadedev-apps/keypause</url>
+  <url type="bugtracker">https://github.com/coisadedev-apps/keypause/issues</url>
+  <content_rating type="oars-1.1"/>
+  <releases>
+    <release version="1.2.0" date="2026-12-15">
+      <description>
+        <p>First Linux version.</p>
+      </description>
+    </release>
+  </releases>
+</component>

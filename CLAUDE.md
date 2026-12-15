@@ -31,6 +31,14 @@ Plano em `Claude outputs/versao-1.1.md`.
 - Janela de boas-vindas (TaskDialog, manifesto Common Controls v6), balão de abertura, "Ajuda e sobre", instância única.
 - Interface em português e inglês (conforme o idioma do Windows).
 
+## Linux 1.0 (versão 1.2.0 do repo) — pronta (falta COPR)
+Plano em `Claude outputs/linux-1.0.md`.
+- `src/main.rs` só escolhe o sistema; Windows em `src/win.rs` (inalterado), Linux em `src/linux.rs`.
+- Trava com evdev + `EVIOCGRAB` (nível do kernel, Wayland e X11). Uma thread de leitura por dispositivo; grab feito por `apply()` no fd cru. Dispositivo plugado com algo travado fica livre (saída de emergência; o Linux não tem Ctrl+Alt+Del que passe pelo grab).
+- Bandeja `ksni` (KDE nativo; GNOME só com a extensão AppIndicator), avisos por `notify-rust` (fixado em ~4.18 para não puxar um segundo zbus), instância única por socket abstrato.
+- Permissão: regra udev `packaging/linux/70-keypause.rules` (uaccess). Build de debug sai sozinho após 60 s travado.
+- RPM: `packaging/linux/keypause.spec` + `make-srpm.sh` (vendor filtrado), para o COPR `coisadedev-apps/keypause`.
+
 ## Regras
 - Ctrl+Alt+Del não pode ser bloqueado (proteção do Windows). É a saída de emergência.
 - O app nunca grava nem envia teclas. Precisa de uma política de privacidade simples para a Store.
