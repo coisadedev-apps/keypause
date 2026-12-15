@@ -1,0 +1,12 @@
+# KeyPause: dá ao usuário da sessão ativa (local, na frente do computador) acesso de leitura e
+# escrita aos teclados, mouses e touchpads, para o app travá-los sem rodar como root.
+#
+# TAG+="uaccess" faz o systemd-logind dar a permissão por ACL só a quem está com a sessão
+# ativa, e tirar quando a sessão troca. Por isso não usamos o grupo "input": ele daria acesso
+# permanente a todos os dispositivos de entrada, também em sessões remotas (SSH) e depois de
+# trocar de usuário.
+#
+# O número precisa ser menor que 73: é o 73-seat-late.rules que aplica as tags uaccess.
+SUBSYSTEM=="input", KERNEL=="event*", ENV{ID_INPUT_KEYBOARD}=="1", TAG+="uaccess"
+SUBSYSTEM=="input", KERNEL=="event*", ENV{ID_INPUT_MOUSE}=="1", TAG+="uaccess"
+SUBSYSTEM=="input", KERNEL=="event*", ENV{ID_INPUT_TOUCHPAD}=="1", TAG+="uaccess"
