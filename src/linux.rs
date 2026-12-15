@@ -26,6 +26,7 @@ static ALT: AtomicBool = AtomicBool::new(false);
 // depois de sair desta lista, então apply() nunca usa um fd já fechado. `grabbed` é
 // compartilhado com a thread de leitura, que usa para saber se um evento foi bloqueado.
 struct Slot {
+    path: PathBuf,
     name: String,
     fd: RawFd,
     bits: u8,
@@ -190,7 +191,9 @@ fn pressed(fd: RawFd) -> bool {
 }
 
 
-// Pega ou solta cada dispositivo conforme LOCK. Antes de pegar, espera soltar tudo (até 2 s):
+// Pega ou solta cada dispositivo conforme LOCK. Só roda quando o LOCK muda, e com algo travado
+// o menu e o Ctrl+Alt+L só destravam: por isso um dispositivo que aparece com tudo travado
+// fica livre até a próxima trava (saída de emergência, ver scan()). Antes de pegar, espera soltar tudo (até 2 s):
 // se o grab acontece com Ctrl e Alt ainda apertados (Ctrl+Alt+L), o compositor nunca vê eles
 // soltarem e fica com Ctrl+Alt "preso". Soltar é na hora.
 fn apply() {
@@ -535,14 +538,18 @@ fn debug_watchdog() {
     });
 }
 
-pub fn main() {
-    notifier_thread();
-    single_instance();
-    let t = texts();
-
-    let mut threads = Vec::new();
+// Abre os dispositivos de /dev/input que ainda não estão na lista, cada um com sua thread de
+// leitura, e devolve quantos teclados entraram. Roda na abertura e depois a cada 2 s: plugar
+// um teclado ou mouse com tudo travado devolve um teclado/mouse funcionando (ele não leva grab
+// até a próxima trava), e o Ctrl+Alt+L funciona nele.
+// ponytail: abre todos os /dev/input/event* a cada 2 s (uns 20 open/close); trocar por
+// inotify em /dev/input se isso aparecer no consumo.
+fn scan() -> usize {
     let mut keyboards = 0;
     for (path, dev) in evdev::enumerate() {
+        if DEVICES.lock().unwrap().iter().any(|d| d.path == path) {
+            continue;
+        }
         let bits = kind(&dev);
         if bits == 0 {
             continue;
@@ -559,10 +566,18 @@ pub fn main() {
         let fd = dev.as_raw_fd();
         let grabbed = Arc::new(AtomicBool::new(false));
         let name = dev.name().unwrap_or("?").to_string();
-        DEVICES.lock().unwrap().push(Slot { name, fd, bits, grabbed: grabbed.clone() });
-        threads.push(thread::spawn(move || read(dev, fd, bits, grabbed)));
+        DEVICES.lock().unwrap().push(Slot { path, name, fd, bits, grabbed: grabbed.clone() });
+        thread::spawn(move || read(dev, fd, bits, grabbed));
     }
-    if keyboards == 0 {
+    keyboards
+}
+
+pub fn main() {
+    notifier_thread();
+    single_instance();
+    let t = texts();
+
+    if scan() == 0 {
         if permission_denied() {
             // Também como notificação: quem abre pelo menu de aplicativos não vê o terminal.
             // Mostrada direto (não pela thread), porque o processo sai logo em seguida.
@@ -592,8 +607,9 @@ pub fn main() {
     welcome();
     eprintln!("{}", t.running.0);
 
-    // A bandeja roda nas threads do ksni; a principal só espera as de leitura.
-    for t in threads {
-        let _ = t.join();
+    // A bandeja roda nas threads do ksni; a principal procura dispositivos novos.
+    loop {
+        thread::sleep(Duration::from_secs(2));
+        scan();
     }
 }

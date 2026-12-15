@@ -25,6 +25,14 @@ App pequeno para Windows que trava o teclado, o mouse ou os dois temporariamente
 - Janelas abertas como administrador (por exemplo, o Gerenciador de Tarefas) não são bloqueadas, nem pelo teclado nem pelo mouse, por proteção do Windows. Ao voltar para qualquer outra janela, o bloqueio continua valendo.
 - **Ctrl+Alt+Del** nunca é bloqueado (proteção do Windows) e serve como saída de emergência, mesmo com o teclado e o mouse travados.
 
+## Linux (em construção)
+
+Uma versão para Linux está a caminho. Saída de emergência: no Linux, o teclado travado não tem Ctrl+Alt+Del nem troca de TTY (Ctrl+Alt+F3). Se o Ctrl+Alt+L não funcionar, qualquer um destes devolve o computador:
+
+- Plugar outro teclado ou mouse: um dispositivo plugado com algo travado fica livre (e o Ctrl+Alt+L funciona nele). Ele entra na próxima trava.
+- Rodar `pkill keypause` de outro computador, por SSH.
+- Fechar o KeyPause (ou o KeyPause travar de vez) solta tudo: o sistema libera a trava sozinho.
+
 ## Privacidade
 
 O KeyPause não grava, não armazena e não envia nenhuma tecla nem movimento do mouse. Não há conta, anúncios nem coleta de dados. Veja a [política de privacidade](PRIVACY.pt-BR.md).

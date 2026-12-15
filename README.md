@@ -25,6 +25,14 @@ A small Windows app that temporarily locks your keyboard, your mouse or both —
 - Windows opened as administrator (Task Manager, for example) are not blocked, neither by the keyboard nor by the mouse lock, due to a Windows protection. Once you switch to any other window, the lock applies again.
 - **Ctrl+Alt+Del** is never blocked (a Windows protection) and works as an emergency exit, even with both keyboard and mouse locked.
 
+## Linux (in progress)
+
+A Linux version is on the way. Emergency exit: on Linux, a locked keyboard does not get Ctrl+Alt+Del or the TTY switch (Ctrl+Alt+F3). If Ctrl+Alt+L doesn't work, any of these gets your computer back:
+
+- Plug in another keyboard or mouse: a device plugged in while something is locked stays free (Ctrl+Alt+L works on it too). It is included the next time you lock.
+- Run `pkill keypause` from another computer over SSH.
+- Closing KeyPause (or KeyPause crashing) releases everything: the system releases the lock on its own.
+
 ## Privacy
 
 KeyPause does not record, store or send any keystrokes or mouse movements. No account, no ads, no data collection. See the [privacy policy](PRIVACY.md).
