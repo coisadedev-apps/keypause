@@ -9,6 +9,7 @@ windows = { version = "0.62", default-features = false, features = ["Win32_Found
 [target.'cfg(target_os = "linux")'.dependencies]
 evdev = "0.13"
 libc = "0.2"
+ksni = { version = "0.3", features = ["blocking"] }
 
 [build-dependencies]
 embed-resource = "3.0.12"

@@ -1,12 +1,13 @@
 // KeyPause para Linux. Trava com EVIOCGRAB: o kernel passa a entregar os eventos só para
 // o KeyPause, então funciona no Wayland e no X11 sem depender do compositor.
-// Nesta etapa só existe o Ctrl+Alt+L; bandeja, menu e cronômetro vêm depois.
+// Bandeja e menu pelo ksni (StatusNotifierItem: KDE, e GNOME com a extensão AppIndicator).
 // O app nunca guarda nem imprime teclas: só olha Ctrl, Alt e L.
 use evdev::{AbsoluteAxisCode, Device, EventSummary, KeyCode, PropType, RelativeAxisCode};
+use ksni::blocking::TrayMethods;
 use std::os::fd::{AsRawFd, RawFd};
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering::Relaxed};
-use std::time::Duration;
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
 use std::{fs, io, process, thread};
 
 // O que está travado, em bits (igual ao win.rs).
@@ -24,6 +25,46 @@ struct Slot {
     grabbed: bool,
 }
 static DEVICES: Mutex<Vec<Slot>> = Mutex::new(Vec::new());
+
+// Cronômetro: prazo e a hora local de destravar (para o tooltip). None = trava sem prazo.
+struct Timer {
+    deadline: Instant,
+    hour: i32,
+    minute: i32,
+}
+static TIMER: Mutex<Option<Timer>> = Mutex::new(None);
+static TRAY: OnceLock<ksni::blocking::Handle<KeyPauseTray>> = OnceLock::new();
+
+// Textos visíveis (os mesmos do win.rs). Só português por enquanto; inglês na Tarefa 4.
+// As listas de 4 são indexadas pelo LOCK: livre, teclado, mouse, tudo.
+struct Texts {
+    menu_lock: [&'static str; 3], // teclado, mouse, tudo
+    menu_times: [&'static str; 4], // agora, 5, 15, 30 min
+    menu_unlock: &'static str,
+    menu_exit: &'static str,
+    tip: [&'static str; 4],
+    tip_until: &'static str,
+    tip_unlock: &'static str,
+}
+
+const PT: Texts = Texts {
+    menu_lock: ["Travar teclado", "Travar mouse", "Travar tudo"],
+    menu_times: ["Agora", "Por 5 min", "Por 15 min", "Por 30 min"],
+    menu_unlock: "Destravar tudo",
+    menu_exit: "Sair",
+    tip: [
+        "KeyPause: livre (Ctrl+Alt+L trava o teclado)",
+        "KeyPause: teclado travado",
+        "KeyPause: mouse travado",
+        "KeyPause: teclado e mouse travados",
+    ],
+    tip_until: " até ",
+    tip_unlock: " (Ctrl+Alt+L destrava)",
+};
+
+fn texts() -> &'static Texts {
+    &PT
+}
 
 // ioctls do evdev (linux/input.h): _IOC(dir, 'E', nr, size) = dir << 30 | size << 16 | 'E' << 8 | nr.
 const KEY_BYTES: usize = 0x300 / 8; // bitmap de teclas: KEY_MAX = 0x2ff
@@ -90,12 +131,137 @@ fn apply() {
     }
 }
 
-// Ctrl+Alt+L: com algo travado destrava tudo; com nada travado, trava só o teclado.
-fn toggle() {
-    let lock = if LOCK.load(Relaxed) != 0 { 0 } else { KB };
-    LOCK.store(lock, Relaxed);
-    eprintln!("{}", if lock == 0 { "Destravado" } else { "Teclado travado" });
+// Hora local daqui a `minutes` minutos (sem crate de data).
+fn local_time_in(minutes: u64) -> (i32, i32) {
+    unsafe {
+        let t = libc::time(std::ptr::null_mut()) + (minutes * 60) as libc::time_t;
+        let mut tm: libc::tm = std::mem::zeroed();
+        libc::localtime_r(&t, &mut tm);
+        (tm.tm_hour, tm.tm_min)
+    }
+}
+
+// Única porta para mudar o estado (menu, Ctrl+Alt+L, cronômetro). minutes = 0: sem prazo,
+// e qualquer cronômetro anterior é cancelado. Nunca chamar de dentro de um callback do
+// ksni: o update() espera o serviço da bandeja, que está ocupado no callback (trava).
+fn set_lock(bits: u8, minutes: u64) {
+    *TIMER.lock().unwrap() = (minutes > 0).then(|| {
+        let (hour, minute) = local_time_in(minutes);
+        Timer { deadline: Instant::now() + Duration::from_secs(minutes * 60), hour, minute }
+    });
+    LOCK.store(bits, Relaxed);
+    eprintln!("{}", status());
     apply();
+    if let Some(tray) = TRAY.get() {
+        tray.update(|_| {});
+    }
+}
+
+// Texto do tooltip e do primeiro item do menu.
+fn status() -> String {
+    let t = texts();
+    let lock = LOCK.load(Relaxed);
+    let mut s = t.tip[lock as usize].to_string();
+    if lock != 0 {
+        if let Some(timer) = &*TIMER.lock().unwrap() {
+            s += &format!("{}{:02}:{:02}", t.tip_until, timer.hour, timer.minute);
+        }
+        s += t.tip_unlock;
+    }
+    s
+}
+
+fn timer_thread() {
+    thread::spawn(|| {
+        loop {
+            thread::sleep(Duration::from_secs(1));
+            let expired = TIMER.lock().unwrap().as_ref().is_some_and(|t| Instant::now() >= t.deadline);
+            if expired {
+                set_lock(0, 0);
+            }
+        }
+    });
+}
+
+// Ícones da bandeja em RGBA cru, gerados dos .ico do Windows (quadros de 32 e 64 px):
+//   magick 'assets/tray_locked.ico[3]' -depth 8 rgba:assets/linux/tray_locked_32.rgba
+//   magick 'assets/tray_locked.ico[6]' -depth 8 rgba:assets/linux/tray_locked_64.rgba
+// (e o mesmo com tray_unlocked). O ksni quer ARGB: [r,g,b,a] vira [a,r,g,b].
+fn icon(size: i32, rgba: &[u8]) -> ksni::Icon {
+    let data = rgba.chunks_exact(4).flat_map(|p| [p[3], p[0], p[1], p[2]]).collect();
+    ksni::Icon { width: size, height: size, data }
+}
+
+struct KeyPauseTray;
+
+impl ksni::Tray for KeyPauseTray {
+    const MENU_ON_ACTIVATE: bool = true; // clique esquerdo abre o menu, como no Windows
+
+    fn id(&self) -> String {
+        "keypause".into()
+    }
+
+    fn title(&self) -> String {
+        "KeyPause".into()
+    }
+
+    fn icon_pixmap(&self) -> Vec<ksni::Icon> {
+        if LOCK.load(Relaxed) != 0 {
+            vec![
+                icon(32, include_bytes!("../assets/linux/tray_locked_32.rgba")),
+                icon(64, include_bytes!("../assets/linux/tray_locked_64.rgba")),
+            ]
+        } else {
+            vec![
+                icon(32, include_bytes!("../assets/linux/tray_unlocked_32.rgba")),
+                icon(64, include_bytes!("../assets/linux/tray_unlocked_64.rgba")),
+            ]
+        }
+    }
+
+    fn tool_tip(&self) -> ksni::ToolTip {
+        ksni::ToolTip { title: status(), ..Default::default() }
+    }
+
+    fn menu(&self) -> Vec<ksni::MenuItem<Self>> {
+        use ksni::menu::{MenuItem, StandardItem, SubMenu};
+        // Callbacks do menu rodam no serviço da bandeja: a mudança vai para outra thread
+        // (ver set_lock).
+        fn later(bits: u8, minutes: u64) -> Box<dyn Fn(&mut KeyPauseTray) + Send + Sync> {
+            Box::new(move |_| {
+                thread::spawn(move || set_lock(bits, minutes));
+            })
+        }
+        let t = texts();
+        let locked = LOCK.load(Relaxed) != 0;
+        // A extensão do GNOME não mostra tooltip: o estado vai no primeiro item.
+        let mut items: Vec<MenuItem<Self>> =
+            vec![StandardItem { label: status(), enabled: false, ..Default::default() }.into(), MenuItem::Separator];
+        for (bits, name) in [KB, MOUSE, KB | MOUSE].into_iter().zip(t.menu_lock) {
+            let submenu = [0, 5, 15, 30]
+                .into_iter()
+                .zip(t.menu_times)
+                .map(|(minutes, label)| StandardItem { label: label.into(), activate: later(bits, minutes), ..Default::default() }.into())
+                .collect();
+            items.push(SubMenu { label: name.into(), enabled: !locked, submenu, ..Default::default() }.into());
+        }
+        items.push(StandardItem { label: t.menu_unlock.into(), enabled: locked, activate: later(0, 0), ..Default::default() }.into());
+        items.push(MenuItem::Separator);
+        items.push(
+            StandardItem {
+                label: t.menu_exit.into(),
+                activate: Box::new(|_| {
+                    // Sair também soltaria os grabs (o kernel solta ao fechar os fds); soltar antes deixa explícito.
+                    LOCK.store(0, Relaxed);
+                    apply();
+                    process::exit(0);
+                }),
+                ..Default::default()
+            }
+            .into(),
+        );
+        items
+    }
 }
 
 // Uma thread por dispositivo. Mesmo com grab, os eventos continuam chegando aqui (o grab é
@@ -112,7 +278,10 @@ fn read(mut dev: Device, fd: RawFd, bits: u8) {
                     KeyCode::KEY_LEFTCTRL | KeyCode::KEY_RIGHTCTRL => CTRL.store(down, Relaxed),
                     KeyCode::KEY_LEFTALT | KeyCode::KEY_RIGHTALT => ALT.store(down, Relaxed),
                     // KEY_L é a posição física (a tecla L no ABNT2 e no QWERTY).
-                    KeyCode::KEY_L if value == 1 && CTRL.load(Relaxed) && ALT.load(Relaxed) => toggle(),
+                    // Com algo travado destrava tudo; com nada travado, trava só o teclado.
+                    KeyCode::KEY_L if value == 1 && CTRL.load(Relaxed) && ALT.load(Relaxed) => {
+                        set_lock(if LOCK.load(Relaxed) != 0 { 0 } else { KB }, 0)
+                    }
                     _ => {}
                 }
             }
@@ -178,9 +347,20 @@ pub fn main() {
 
     #[cfg(debug_assertions)]
     debug_watchdog();
+    timer_thread();
+    match KeyPauseTray.spawn() {
+        Ok(handle) => {
+            let _ = TRAY.set(handle);
+        }
+        // Caso do GNOME sem a extensão AppIndicator: segue só com o Ctrl+Alt+L.
+        Err(e) => eprintln!(
+            "Sem ícone na bandeja ({e:?}). No GNOME, instale e ative a extensão AppIndicator \
+             (gnome-shell-extension-appindicator). O Ctrl+Alt+L continua funcionando."
+        ),
+    }
     eprintln!("KeyPause rodando. Ctrl+Alt+L trava e destrava o teclado.");
 
-    // ponytail: a thread principal só espera; a bandeja ocupa ela na Tarefa 3.
+    // A bandeja roda nas threads do ksni; a principal só espera as de leitura.
     for t in threads {
         let _ = t.join();
     }
